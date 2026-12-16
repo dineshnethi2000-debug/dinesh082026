@@ -1,0 +1,77 @@
+name: redshift-deploy
+
+on:
+  pull_request:
+    paths: [migrations/**, views/**, scripts/**, .github/workflows/redshift-deploy.yml]
+  push:
+    branches: [main]
+    paths: [migrations/**, views/**, scripts/**, .github/workflows/redshift-deploy.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write   # OIDC to AWS, no stored access keys
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r scripts/requirements.txt
+      - name: Validate migrations and view manifest
+        run: python scripts/deploy.py --check
+      - name: Lint view SQL
+        run: sqlfluff lint views --dialect redshift
+
+  deploy-staging:
+    needs: validate
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: staging
+    concurrency: redshift-staging
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      REDSHIFT_DATABASE: ${{ vars.REDSHIFT_DATABASE }}
+      REDSHIFT_WORKGROUP: ${{ vars.REDSHIFT_WORKGROUP }}
+      REDSHIFT_CLUSTER_ID: ${{ vars.REDSHIFT_CLUSTER_ID }}
+      REDSHIFT_SECRET_ARN: ${{ vars.REDSHIFT_SECRET_ARN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r scripts/requirements.txt
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - run: python scripts/deploy.py --plan
+      - run: python scripts/deploy.py
+
+  deploy-production:
+    needs: deploy-staging
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: production        # add required reviewers on this environment
+    concurrency: redshift-production
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      REDSHIFT_DATABASE: ${{ vars.REDSHIFT_DATABASE }}
+      REDSHIFT_WORKGROUP: ${{ vars.REDSHIFT_WORKGROUP }}
+      REDSHIFT_CLUSTER_ID: ${{ vars.REDSHIFT_CLUSTER_ID }}
+      REDSHIFT_SECRET_ARN: ${{ vars.REDSHIFT_SECRET_ARN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r scripts/requirements.txt
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - run: python scripts/deploy.py --plan
+      - run: python scripts/deploy.py

@@ -1,0 +1,3 @@
+# Deploy order: a view must be listed after every view it selects from.
+analytics/vw_customer_orders
+analytics/vw_daily_sales
